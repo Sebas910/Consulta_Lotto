@@ -4,6 +4,7 @@
    ========================================================= */
 
 :root{
+  color-scheme:dark;
   /* superficies */
   --bg-1:#0E1126;
   --bg-2:#1A1F45;
@@ -144,7 +145,9 @@ body{
 }
 .select:focus-visible{ outline:none; border-color:var(--gold);
   box-shadow:0 0 0 3px rgba(246,196,83,.22); }
+.select option{ background:var(--bg-2); color:var(--ink); }
 .field__hint{ margin:10px 2px 0; font-size:13px; color:var(--faint); }
+.field__hint.is-error{ color:var(--bad); }
 
 /* ================= BOARD (balotas) ================= */
 .board{
@@ -255,8 +258,9 @@ body{
 .verdict__txt span{ color:var(--muted); font-size:14px; }
 .verdict--win .verdict__txt b{ color:var(--win); }
 
-.prize{ margin:8px 2px 0; font-size:14px; color:var(--muted); }
+.prize{ margin:10px 2px 0; font-size:14px; color:var(--muted); }
 .prize b{ color:var(--ink); font-family:var(--font-display); }
+.prize__multi{ color:var(--gold); font-weight:600; }
 
 /* modalidades */
 .mods{ margin-top:22px; }
@@ -313,6 +317,10 @@ body{
   font-family:var(--font-display); font-size:12px; font-weight:600;
   color:var(--faint); min-width:62px;
 }
+.jubrow__prize{
+  display:block; font-family:var(--font-body); font-size:11px; font-weight:500;
+  color:var(--muted); margin-top:1px;
+}
 .jubrow.is-win .jubrow__n{ color:var(--win); }
 .jubrow__balls{ display:flex; gap:5px; flex-wrap:wrap; }
 .jubrow__tag{ margin-left:auto; font-size:12.5px; font-weight:700; color:var(--faint);
@@ -328,6 +336,12 @@ body{
   border:1px dashed var(--brd); border-radius:var(--r-md); background:var(--panel-2);
 }
 .state b{ color:var(--ink); display:block; margin-bottom:6px; font-family:var(--font-display); }
+.state .btn--retry{
+  margin-top:14px; padding:9px 16px; font-size:14px;
+  background:rgba(246,196,83,.12); color:var(--gold);
+  border:1px solid rgba(246,196,83,.35); border-radius:var(--r-sm);
+}
+.state .btn--retry:hover{ background:rgba(246,196,83,.2); border-color:var(--gold); }
 .spinner{
   width:30px;height:30px; margin:0 auto 14px; border-radius:50%;
   border:3px solid var(--brd); border-top-color:var(--gold);

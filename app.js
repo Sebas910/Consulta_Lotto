@@ -1,14 +1,25 @@
 /* =========================================================
    app.js — interfaz (usa loto-core.js para la lógica)
-   Sin backend: todo corre en el navegador. Ideal GitHub Pages.
+   Consume ./data/sorteos.json sincronizado desde Polla Chilena
+   (polla.cl). 100% compatible con GitHub Pages y servidor local.
    ========================================================= */
 
-const SHEET_ID = "1WGtZG2WWqJjGcJxIzR4-7Hl-090HZB7oxBWocX7A2w0";
-const GVIZ_URL = `https://docs.google.com/spreadsheets/d/${SHEET_ID}/gviz/tq?tqx=out:json`;
+const DATA_URL = "./data/sorteos.json";
+const POLLA_RESULTADOS_URL = "https://www.polla.cl/es/view/resultados";
 
-const { MIN, MAX, REQUERIDOS, CATEGORIAS, parseGviz, aciertosDe, evaluarPrincipal } = LotoCore;
+const {
+  MIN,
+  MAX,
+  REQUERIDOS,
+  CATEGORIAS,
+  parseSorteosJson,
+  aciertosDe,
+  evaluarPrincipal,
+  formatearCLP,
+} = LotoCore;
 
 let DATA = [];
+let META = {};
 const seleccion = new Set();
 
 const $ = (s) => document.querySelector(s);
@@ -20,10 +31,32 @@ const elCounter = $("#counter");
 const btnRevisar = $("#revisar");
 const result = $("#result");
 
-const prefersReduced = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+const prefersReduced = () =>
+  typeof window.matchMedia === "function" &&
+  window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+function escapeHtml(value) {
+  return String(value ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function plural(n, singular, pluralText) {
+  return `${n} ${n === 1 ? singular : pluralText}`;
+}
+
+function ocultarResultadoSiVisible() {
+  if (!result.hidden) {
+    result.hidden = true;
+  }
+}
 
 /* ---------- cartilla ---------- */
 function construirBoard() {
+  board.innerHTML = "";
   const frag = document.createDocumentFragment();
   for (let n = MIN; n <= MAX; n++) {
     const b = document.createElement("button");
@@ -37,7 +70,8 @@ function construirBoard() {
   }
   board.appendChild(frag);
 }
-function toggle(n, el) {
+
+function toggle(n, el, { ocultar = true } = {}) {
   if (seleccion.has(n)) {
     seleccion.delete(n);
     el.classList.remove("is-selected");
@@ -48,8 +82,10 @@ function toggle(n, el) {
     el.classList.add("is-selected");
     el.setAttribute("aria-pressed", "true");
   }
+  if (ocultar) ocultarResultadoSiVisible();
   sincronizar();
 }
+
 function sincronizar() {
   const n = seleccion.size;
   elCount.textContent = n;
@@ -57,13 +93,17 @@ function sincronizar() {
   board.classList.toggle("is-full", n === REQUERIDOS);
   btnRevisar.disabled = !(n === REQUERIDOS && selSorteo.value);
 }
+
 function limpiar() {
   seleccion.clear();
   board.querySelectorAll(".ball.is-selected").forEach((b) => {
-    b.classList.remove("is-selected"); b.setAttribute("aria-pressed", "false");
+    b.classList.remove("is-selected");
+    b.setAttribute("aria-pressed", "false");
   });
+  ocultarResultadoSiVisible();
   sincronizar();
 }
+
 function azar() {
   limpiar();
   const pool = Array.from({ length: MAX }, (_, i) => i + 1);
@@ -72,110 +112,169 @@ function azar() {
     [pool[i], pool[j]] = [pool[j], pool[i]];
   }
   const botones = board.querySelectorAll(".ball");
-  pool.slice(0, REQUERIDOS).forEach((n) => toggle(n, botones[n - 1]));
+  pool.slice(0, REQUERIDOS).forEach((n) => toggle(n, botones[n - 1], { ocultar: false }));
 }
 
 /* ---------- datos ---------- */
 async function cargarDatos() {
-  const r = await fetch(GVIZ_URL, { cache: "no-store" });
+  const r = await fetch(DATA_URL, { cache: "no-store" });
   if (!r.ok) throw new Error(`HTTP ${r.status}`);
-  return parseGviz(await r.text());
+  const payload = await r.json();
+  return parseSorteosJson(payload);
 }
 
 /* ---------- render ---------- */
 function dot(n, mods = "", extra = "") {
-  return `<span class="dot ${mods}" ${extra}>${n}</span>`;
+  return `<span class="dot ${mods}" ${extra}>${escapeHtml(n)}</span>`;
 }
+
 function miniBalls(draw, jugados) {
   const hit = new Set(aciertosDe(jugados, draw));
-  return draw.map((n) => `<span class="mini ${hit.has(n) ? "mini--hit" : ""}">${n}</span>`).join("");
+  return draw
+    .map((n) => `<span class="mini ${hit.has(n) ? "mini--hit" : ""}">${escapeHtml(n)}</span>`)
+    .join("");
+}
+
+function bloquePremioPrincipal(item, clave, multiplicable) {
+  const info = item.premios && clave ? item.premios[clave] : null;
+  if (!info) return "";
+
+  const partes = [];
+  if (info.monto > 0) {
+    const ganTxt = info.ganadores > 0 ? ` (${plural(info.ganadores, "ganador", "ganadores")})` : "";
+    partes.push(`Premio oficial: <b>${escapeHtml(formatearCLP(info.monto))}</b>${escapeHtml(ganTxt)}`);
+    if (multiplicable && item.multiplicador && item.multiplicador >= 2) {
+      const montoMult = info.monto * item.multiplicador;
+      partes.push(
+        `<span class="prize__multi">Con Multiplicar (×${escapeHtml(item.multiplicador)}): ${escapeHtml(formatearCLP(montoMult))}</span>`
+      );
+    }
+  } else if (info.pozo > 0) {
+    partes.push(
+      `Pozo del sorteo en esta categoría: <b>${escapeHtml(formatearCLP(info.pozo))}</b> (sin ganadores registrados)`
+    );
+  }
+
+  if (!partes.length) return "";
+  return `<p class="prize">${partes.join(" · ")}</p>`;
 }
 
 function render(item) {
   const jugados = [...seleccion].sort((a, b) => a - b);
   const jugSet = new Set(jugados);
-  const { nombre, aciertos, tieneComodin } = evaluarPrincipal(jugados, item.loto, item.comodin);
+  const { nombre, clave, aciertos, tieneComodin, multiplicable } = evaluarPrincipal(
+    jugados,
+    item.loto,
+    item.comodin
+  );
   let gano = !!nombre;
 
   let ballsHTML = item.loto
-    .map((n, i) => dot(n, `dot--win ${jugSet.has(n) ? "dot--hit" : ""} is-reveal`,
-      `style="animation-delay:${i * 60}ms"`))
+    .map((n, i) =>
+      dot(
+        n,
+        `dot--win ${jugSet.has(n) ? "dot--hit" : ""} is-reveal`,
+        `style="animation-delay:${i * 60}ms"`
+      )
+    )
     .join("");
-  ballsHTML += `<span class="sep"></span>`;
-  ballsHTML += dot(item.comodin, `dot--comodin ${tieneComodin ? "dot--hit" : ""} is-reveal`,
-    `style="animation-delay:${item.loto.length * 60}ms" title="Comodín"`);
+
+  if (item.comodin != null) {
+    ballsHTML += `<span class="sep" aria-hidden="true"></span>`;
+    ballsHTML += dot(
+      item.comodin,
+      `dot--comodin ${tieneComodin ? "dot--hit" : ""} is-reveal`,
+      `style="animation-delay:${item.loto.length * 60}ms" title="Comodín"`
+    );
+  }
 
   let verdict;
   if (nombre) {
     const c = CATEGORIAS.find((x) => x[0] === nombre);
     const detalle = c[2] ? `${c[1]} aciertos + comodín` : `${c[1]} aciertos`;
     verdict = `<div class="verdict verdict--win">
-        <div class="verdict__icon">🎉</div>
-        <div class="verdict__txt"><b>¡Ganaste: ${nombre}!</b><span>${detalle}</span></div>
-      </div>`;
+        <div class="verdict__icon" aria-hidden="true">🎉</div>
+        <div class="verdict__txt"><b>¡Ganaste: ${escapeHtml(nombre)}!</b><span>${escapeHtml(detalle)}</span></div>
+      </div>${bloquePremioPrincipal(item, clave, multiplicable)}`;
   } else {
     const a = aciertos.length;
     verdict = `<div class="verdict verdict--none">
-        <div class="verdict__icon">🎲</div>
+        <div class="verdict__icon" aria-hidden="true">🎲</div>
         <div class="verdict__txt"><b>Sin premio en el sorteo principal</b>
-        <span>${a} ${a === 1 ? "acierto" : "aciertos"}${tieneComodin ? " + comodín" : ""}</span></div>
+        <span>${escapeHtml(plural(a, "acierto", "aciertos"))}${tieneComodin ? " + comodín" : ""}</span></div>
       </div>`;
   }
 
   const modItems = [];
-  const unico = (draw, label) => {
+  const unico = (draw, label, premioKey) => {
     if (!draw || !draw.length) return;
     const ac = aciertosDe(jugados, draw);
     const win = ac.length === REQUERIDOS;
     if (win) gano = true;
+
+    let tagTxt = plural(ac.length, "acierto", "aciertos");
+    if (win) {
+      const pInfo = item.premios?.[premioKey];
+      const montoGanado = pInfo?.monto > 0 ? pInfo.monto : (pInfo?.pozo > 0 ? pInfo.pozo : null);
+      tagTxt = montoGanado ? `🎉 ¡Pozo! ${formatearCLP(montoGanado)}` : "🎉 ¡Pozo!";
+    }
+
     modItems.push(`<div class="mod">
-        <span class="mod__name">${label}</span>
+        <span class="mod__name">${escapeHtml(label)}</span>
         <span class="mod__balls">${miniBalls(draw, jugados)}</span>
-        <span class="mod__tag ${win ? "win" : ""}">${win ? "🎉 ¡Pozo!" : ac.length + " aciertos"}</span>
+        <span class="mod__tag ${win ? "win" : ""}">${escapeHtml(tagTxt)}</span>
       </div>`);
   };
-  unico(item.recargado, "Recargado");
-  unico(item.revancha, "Revancha");
-  unico(item.desquite, "Desquite");
+  unico(item.recargado, "Recargado", "recargado");
+  unico(item.revancha, "Revancha", "revancha");
+  unico(item.desquite, "Desquite", "desquite");
 
-  // Jubilazo / Jubilazo 50: mostramos cada serie ganadora con sus números
-  // y resaltamos las coincidencias con la cartilla del usuario.
-  const jubBloque = (lista, label) => {
+  const jubBloque = (lista, montos, label, anios) => {
     if (!lista || !lista.length) return "";
     let mejor = 0;
-    const filas = lista.map((serie, i) => {
-      const ac = aciertosDe(jugados, serie);
-      const win = ac.length === REQUERIDOS;
-      if (ac.length > mejor) mejor = ac.length;
-      if (win) gano = true;
-      const tag = win ? "🎉 ¡Ganaste!" : `${ac.length}/6`;
-      return `<div class="jubrow ${win ? "is-win" : ""}">
-          <span class="jubrow__n">Serie ${i + 1}</span>
-          <span class="jubrow__balls">${miniBalls(serie, jugados)}</span>
-          <span class="jubrow__tag ${win ? "win" : ""}">${tag}</span>
-        </div>`;
-    }).join("");
+    const filas = lista
+      .map((serie, i) => {
+        const ac = aciertosDe(jugados, serie);
+        const win = ac.length === REQUERIDOS;
+        if (ac.length > mejor) mejor = ac.length;
+        if (win) gano = true;
+        const montoMensual = Array.isArray(montos) && montos[i] ? formatearCLP(montos[i]) + "/mes" : "";
+        const tag = win ? "🎉 ¡Ganaste!" : `${ac.length}/6`;
+        return `<div class="jubrow ${win ? "is-win" : ""}">
+            <span class="jubrow__n">Serie ${i + 1}${montoMensual ? `<span class="jubrow__prize">${escapeHtml(montoMensual)}</span>` : ""}</span>
+            <span class="jubrow__balls">${miniBalls(serie, jugados)}</span>
+            <span class="jubrow__tag ${win ? "win" : ""}">${escapeHtml(tag)}</span>
+          </div>`;
+      })
+      .join("");
     const n = lista.length;
+    const plazoTxt = anios ? ` por ${anios} años` : "";
     return `<div class="jub">
         <div class="jub__head">
-          <span class="jub__name">${label}</span>
-          <span class="jub__sub">${n} ${n === 1 ? "serie" : "series"} · ganas con los 6 exactos de una serie · mejor: ${mejor}/6</span>
+          <span class="jub__name">${escapeHtml(label)}</span>
+          <span class="jub__sub">${escapeHtml(plural(n, "serie", "series"))}${escapeHtml(plazoTxt)} · ganas con los 6 exactos · mejor: ${mejor}/6</span>
         </div>
         <div class="jub__list">${filas}</div>
       </div>`;
   };
-  const jubHTML = jubBloque(item.jubilazo, "Jubilazo") + jubBloque(item.jubilazo50, "Jubilazo 50");
+  const jubHTML =
+    jubBloque(item.jubilazo, item.jubilazoMontos, "Jubilazo", 20) +
+    jubBloque(item.jubilazo50, item.jubilazo50Montos, "Jubilazo 50 Años", 50);
 
   const multiNota = item.multiplicador ? `Multiplicador del sorteo: ×${item.multiplicador}` : "";
   const pozoLine = item.pozo
-    ? `<p class="r-pozo">Pozo referencial: $${item.pozo.toLocaleString("es-CL")} millones${multiNota ? " · " + multiNota : ""}</p>`
-    : (multiNota ? `<p class="r-pozo">${multiNota}</p>` : "");
+    ? `<p class="r-pozo">Pozo estimado total: $${escapeHtml(item.pozo.toLocaleString("es-CL"))} millones${multiNota ? " · " + escapeHtml(multiNota) : ""}</p>`
+    : multiNota
+      ? `<p class="r-pozo">${escapeHtml(multiNota)}</p>`
+      : "";
+
+  const fuenteUrl = META?.fuente?.url || POLLA_RESULTADOS_URL;
 
   result.innerHTML = `
     <div class="result__panel">
       <div class="r-head">
-        <h2>Sorteo ${item.sorteo}</h2>
-        <span class="r-date">${item.fechaTxt || ""}</span>
+        <h2>Sorteo ${escapeHtml(item.sorteo)}</h2>
+        <span class="r-date">${escapeHtml(item.fechaTxt || "")}</span>
       </div>
       ${pozoLine}
 
@@ -196,12 +295,15 @@ function render(item) {
         ${jubHTML}
       </div>` : ""}
 
-      <p class="r-source">Resultados que reflejan los oficiales de Polla Chilena.
+      <p class="r-source">Fuente oficial:
+        <a href="${escapeHtml(fuenteUrl)}" target="_blank" rel="noopener noreferrer">Polla Chilena de Beneficencia</a>.
         Valida siempre un premio en una agencia oficial.</p>
     </div>`;
 
   result.hidden = false;
-  result.scrollIntoView({ behavior: prefersReduced() ? "auto" : "smooth", block: "start" });
+  if (typeof result.scrollIntoView === "function") {
+    result.scrollIntoView({ behavior: prefersReduced() ? "auto" : "smooth", block: "start" });
+  }
   if (gano && !prefersReduced()) confeti();
 }
 
@@ -214,26 +316,83 @@ function revisar() {
   const item = DATA.find((x) => x.sorteo === selSorteo.value);
   if (!item) {
     setState(`<b>Ese sorteo aún no está disponible</b>
-      Los resultados se publican alrededor de las 22:00 h del día del sorteo.`);
+      Los resultados se publican alrededor de las 21:30–22:00 h del día del sorteo.`);
     return;
   }
   render(item);
 }
 
 function poblarSorteos() {
+  sorteoHint.classList.remove("is-error");
   if (!DATA.length) {
     selSorteo.innerHTML = `<option value="">Sin datos disponibles</option>`;
-    sorteoHint.textContent = "No se pudieron cargar los sorteos. Revisa tu conexión.";
+    sorteoHint.textContent = "No se encontraron sorteos disponibles.";
+    sorteoHint.classList.add("is-error");
+    sincronizar();
     return;
   }
-  selSorteo.innerHTML =
-    `<option value="">Selecciona un sorteo…</option>` +
-    DATA.map((d) => `<option value="${d.sorteo}">Sorteo ${d.sorteo}${d.fechaTxt ? " · " + d.fechaTxt : ""}</option>`).join("");
-  sorteoHint.textContent = `${DATA.length} sorteos disponibles · el más reciente es el ${DATA[0].sorteo}.`;
-  selSorteo.addEventListener("change", () => {
+
+  selSorteo.innerHTML = DATA.map((d, idx) => {
+    const fecha = d.fechaTxt ? ` · ${d.fechaTxt}` : "";
+    const etiqueta = idx === 0 ? " (más reciente)" : "";
+    return `<option value="${escapeHtml(d.sorteo)}">Sorteo ${escapeHtml(d.sorteo)}${escapeHtml(fecha)}${etiqueta}</option>`;
+  }).join("");
+
+  selSorteo.value = DATA[0].sorteo;
+
+  const ultimo = DATA[0];
+  const prox = META?.proximoSorteo;
+  const proxTxt =
+    prox && prox.sorteo && Number(prox.sorteo) > Number(ultimo.sorteo)
+      ? ` · próximo: ${prox.sorteo}${prox.fechaTxt ? ` (${prox.fechaTxt})` : ""}`
+      : "";
+
+  sorteoHint.textContent =
+    `${DATA.length} sorteos oficiales de Polla Chilena · último: ${ultimo.sorteo}` +
+    `${ultimo.fechaTxt ? ` (${ultimo.fechaTxt})` : ""}${proxTxt}.`;
+
+  sincronizar();
+}
+
+async function cargarYMostrar({ mostrarSpinner = false } = {}) {
+  sorteoHint.classList.remove("is-error");
+  selSorteo.innerHTML = `<option value="">Cargando sorteos…</option>`;
+  sorteoHint.textContent = "Cargando resultados oficiales de Polla Chilena…";
+  if (mostrarSpinner) {
+    setState(`<div class="spinner" aria-hidden="true"></div><b>Cargando sorteos oficiales…</b>`);
+  }
+
+  try {
+    const { sorteos, meta } = await cargarDatos();
+    DATA = sorteos;
+    META = meta || {};
+    poblarSorteos();
+    if (mostrarSpinner) result.hidden = true;
+  } catch (e) {
+    console.error("Error al cargar resultados oficiales:", e);
+    DATA = [];
+    META = {};
+    selSorteo.innerHTML = `<option value="">Error al cargar</option>`;
+    sorteoHint.classList.add("is-error");
+
+    const esArchivoLocal = typeof window !== "undefined" && window.location?.protocol === "file:";
+    if (esArchivoLocal) {
+      sorteoHint.textContent =
+        "Abre el sitio con un servidor local (npm start o python -m http.server 5500) en lugar de file://.";
+      setState(`<b>No se pueden cargar datos desde file://</b>
+        El navegador bloquea la lectura de archivos locales. Inicia un servidor con <code>npm start</code> y abre <code>http://localhost:5500</code>.`);
+    } else {
+      sorteoHint.textContent = "No se pudieron cargar los resultados oficiales. Inténtalo de nuevo.";
+      setState(`<b>No se pudieron cargar los resultados</b>
+        Ocurrió un problema al leer los sorteos oficiales.
+        <div><button type="button" class="btn btn--retry" id="reintentar">Reintentar</button></div>`);
+      const btnReintentar = $("#reintentar");
+      if (btnReintentar) {
+        btnReintentar.addEventListener("click", () => cargarYMostrar({ mostrarSpinner: true }));
+      }
+    }
     sincronizar();
-    if (!result.hidden) result.hidden = true;
-  });
+  }
 }
 
 /* ---------- confeti ---------- */
@@ -253,20 +412,27 @@ function confeti() {
 }
 
 /* ---------- init ---------- */
+let inicializado = false;
+
 async function init() {
+  if (inicializado) return;
+  inicializado = true;
+
   construirBoard();
   $("#azar").addEventListener("click", azar);
   $("#limpiar").addEventListener("click", limpiar);
   btnRevisar.addEventListener("click", revisar);
+  selSorteo.addEventListener("change", () => {
+    sincronizar();
+    ocultarResultadoSiVisible();
+  });
   sincronizar();
 
-  try {
-    DATA = await cargarDatos();
-    poblarSorteos();
-  } catch (e) {
-    console.error(e);
-    selSorteo.innerHTML = `<option value="">Error al cargar</option>`;
-    sorteoHint.textContent = "No se pudieron cargar los resultados. Revisa tu conexión e inténtalo de nuevo.";
-  }
+  await cargarYMostrar();
 }
-document.addEventListener("DOMContentLoaded", init);
+
+if (document.readyState === "loading") {
+  document.addEventListener("DOMContentLoaded", init, { once: true });
+} else {
+  init();
+}

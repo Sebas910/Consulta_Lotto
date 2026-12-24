@@ -1,8 +1,11 @@
 {
   "name": "ganaste-el-loto",
-  "version": "1.0.0",
-  "description": "Revisa al instante si ganaste el Loto de Chile. Sitio estático.",
+  "version": "2.0.0",
+  "description": "Revisa al instante si ganaste el Loto de Chile con datos oficiales de Polla Chilena de Beneficencia.",
   "scripts": {
+    "start": "node server.mjs",
+    "update-data": "node scripts/actualizar-sorteos.mjs",
+    "update-data:full": "node scripts/actualizar-sorteos.mjs --full",
     "test": "node tests/core.test.mjs && node tests/ui.test.mjs"
   },
   "devDependencies": {

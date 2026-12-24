@@ -1,0 +1,248 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { createRequire } from "node:module";
+
+const require = createRequire(import.meta.url);
+const LotoCore = require("../loto-core.js");
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const DATA_PATH = path.resolve(__dirname, "..", "data", "sorteos.json");
+
+test("evaluarPrincipal: cubre todas las 8 categorías y reglas de Multiplicar", () => {
+  const gan = [3, 10, 18, 25, 33, 40];
+  const comodin = 7;
+
+  const casos = [
+    { jug: [3, 10, 18, 25, 33, 40], esp: "Loto", clave: "loto", mult: false, com: false },
+    { jug: [3, 10, 18, 25, 33, 7], esp: "Súper Quina", clave: "superQuina", mult: false, com: true },
+    { jug: [3, 10, 18, 25, 33, 41], esp: "Quina", clave: "quina", mult: true, com: false },
+    { jug: [3, 10, 18, 25, 7, 41], esp: "Súper Cuaterna", clave: "superCuaterna", mult: true, com: true },
+    { jug: [3, 10, 18, 25, 1, 2], esp: "Cuaterna", clave: "cuaterna", mult: true, com: false },
+    { jug: [3, 10, 18, 7, 1, 2], esp: "Súper Terna", clave: "superTerna", mult: true, com: true },
+    { jug: [3, 10, 18, 1, 2, 4], esp: "Terna", clave: "terna", mult: true, com: false },
+    { jug: [3, 10, 7, 1, 2, 4], esp: "Súper Dupla", clave: "superDupla", mult: true, com: true },
+    { jug: [3, 10, 1, 2, 4, 5], esp: null, clave: null, mult: false, com: false },
+    { jug: [3, 7, 1, 2, 4, 5], esp: null, clave: null, mult: false, com: true },
+    { jug: [1, 2, 4, 5, 6, 8], esp: null, clave: null, mult: false, com: false },
+  ];
+
+  for (const c of casos) {
+    const r = LotoCore.evaluarPrincipal(c.jug, gan, comodin);
+    assert.equal(r.nombre, c.esp, `Esperaba ${c.esp} para ${c.jug}`);
+    assert.equal(r.clave, c.clave);
+    assert.equal(r.multiplicable, c.mult);
+    assert.equal(r.tieneComodin, c.com);
+  }
+});
+
+test("evaluarPrincipal: soporta comodín null sin fallar", () => {
+  const r = LotoCore.evaluarPrincipal([1, 2, 3, 4, 5, 6], [1, 2, 10, 20, 30, 40], null);
+  assert.equal(r.nombre, null);
+  assert.equal(r.tieneComodin, false);
+  assert.deepEqual(r.aciertos, [1, 2]);
+});
+
+test("mejorJubilazo: calcula mejor serie y victoria exacta", () => {
+  const series = [
+    [1, 2, 3, 4, 5, 6],
+    [10, 11, 12, 13, 14, 15],
+  ];
+  assert.deepEqual(LotoCore.mejorJubilazo([1, 2, 3, 20, 21, 22], series), {
+    best: 3,
+    gana: false,
+    sorteos: 2,
+  });
+  assert.deepEqual(LotoCore.mejorJubilazo([10, 11, 12, 13, 14, 15], series), {
+    best: 6,
+    gana: true,
+    sorteos: 2,
+  });
+});
+
+test("fechaDesdePolla: interpreta DD/MM/YYYY y timestamps en zona horaria America/Santiago", () => {
+  assert.deepEqual(LotoCore.fechaDesdePolla({ drawDate: "22/12/2026" }), {
+    fechaTxt: "22-12-2026",
+    fechaISO: "2026-12-22",
+  });
+  // 2026-12-23T00:00:00.000Z corresponde a 22-12-2026 21:00 en Santiago (UTC-3)
+  assert.deepEqual(LotoCore.fechaDesdePolla({ drawDate: 1797984000000 }), {
+    fechaTxt: "22-12-2026",
+    fechaISO: "2026-12-22",
+  });
+  // 2026-08-26T01:00:00.000Z corresponde a 25-08-2026 21:00 en Santiago (UTC-4)
+  assert.deepEqual(LotoCore.fechaDesdePolla({ drawDate: Date.parse("2026-08-26T01:00:00.000Z") }), {
+    fechaTxt: "25-08-2026",
+    fechaISO: "2026-08-25",
+  });
+});
+
+test("normalizarSorteoPolla: normaliza formato /with/prizes (86 balotas y centavos) y /results (additionalGameResults)", () => {
+  const makeNums = (arr, startOrder = 0) =>
+    arr.map((n, i) => ({ number: String(n), order: startOrder + i }));
+
+  const results86 = [
+    ...makeNums([39, 33, 18, 9, 32, 20], 0), // Loto desordenado
+    { number: "34", order: 6 },               // Comodín
+    ...makeNums([18, 41, 12, 20, 7, 32], 7),  // Recargado
+    ...makeNums([1, 5, 23, 24, 22, 31], 13),  // Revancha
+    ...makeNums([21, 23, 41, 2, 4, 10], 19),  // Desquite
+    ...makeNums([37, 41, 30, 11, 38, 32], 25),
+    ...makeNums([21, 24, 16, 30, 22, 26], 31),
+    ...makeNums([40, 37, 29, 38, 8, 13], 37),
+    ...makeNums([14, 9, 38, 13, 32, 36], 43),
+    ...makeNums([7, 24, 16, 31, 8, 32], 49),
+    ...makeNums([34, 29, 12, 16, 5, 17], 55),
+    ...makeNums([36, 17, 33, 2, 28, 13], 61),
+    ...makeNums([13, 35, 23, 12, 3, 30], 67),
+    ...makeNums([35, 40, 4, 15, 22, 37], 73),
+    ...makeNums([13, 9, 2, 10, 37, 29], 79),
+    { number: "2", order: 85 },               // Multiplicar
+  ];
+
+  const prizes = [
+    { id: { categoryCd: 1 }, winners: 0, divident: 0, jackpot: 342162441, jubilazoCat: null },
+    { id: { categoryCd: 3 }, winners: 13, divident: 158620, jackpot: 0, jubilazoCat: null },
+    { id: { categoryCd: 13 }, winners: 0, divident: 0, jackpot: 0, jubilazoCat: 1000000 },
+    { id: { categoryCd: 14 }, winners: 0, divident: 0, jackpot: 0, jubilazoCat: 1000000 },
+    { id: { categoryCd: 15 }, winners: 0, divident: 0, jackpot: 0, jubilazoCat: 500000 },
+    { id: { categoryCd: 16 }, winners: 0, divident: 0, jackpot: 0, jubilazoCat: 500000 },
+    { id: { categoryCd: 17 }, winners: 0, divident: 0, jackpot: 0, jubilazoCat: 1000000 },
+    { id: { categoryCd: 18 }, winners: 0, divident: 0, jackpot: 0, jubilazoCat: 1000000 },
+    { id: { categoryCd: 19 }, winners: 0, divident: 0, jackpot: 0, jubilazoCat: 500000 },
+    { id: { categoryCd: 20 }, winners: 0, divident: 0, jackpot: 0, jubilazoCat: 1000000 },
+    { id: { categoryCd: 21 }, winners: 0, divident: 0, jackpot: 0, jubilazoCat: 1000000 },
+    { id: { categoryCd: 22 }, winners: 0, divident: 0, jackpot: 0, jubilazoCat: 500000 },
+  ];
+
+  const rawFromList = {
+    drawNumber: 5520,
+    drawDate: "22/12/2026",
+    status: 6,
+    jackpotAmount: 43000000000,
+    additionalJackpots: [77000000000, 118000000000, 20000000000, 96000000000, 36000000000, 120000000000, 30000000000],
+    results: results86,
+    prizes,
+  };
+
+  const norm = LotoCore.normalizarSorteoPolla(rawFromList, { jackpotScale: 100 });
+  assert.ok(norm);
+  assert.equal(norm.sorteo, "5520");
+  assert.equal(norm.fechaTxt, "22-12-2026");
+  assert.equal(norm.pozo, 5400);
+  assert.deepEqual(norm.loto, [9, 18, 20, 32, 33, 39]);
+  assert.equal(norm.comodin, 34);
+  assert.equal(norm.multiplicador, 2);
+  assert.deepEqual(norm.recargado, [7, 12, 18, 20, 32, 41]);
+  assert.equal(norm.jubilazo.length, 7);
+  assert.equal(norm.jubilazo50.length, 3);
+  assert.deepEqual(norm.jubilazoMontos, [1000000, 1000000, 500000, 500000, 1000000, 1000000, 500000]);
+  assert.deepEqual(norm.jubilazo50Montos, [1000000, 1000000, 500000]);
+  assert.equal(norm.premios.quina.monto, 158620);
+  assert.equal(norm.premios.quina.ganadores, 13);
+});
+
+test("normalizarSorteoPolla: omite series Jubilazo inactivas con ceros en arreglo de 86 balotas", () => {
+  const makeNums = (arr, startOrder = 0) =>
+    arr.map((n, i) => ({ number: String(n), order: startOrder + i }));
+  const zeros = (startOrder) => makeNums([0, 0, 0, 0, 0, 0], startOrder);
+
+  const results86 = [
+    ...makeNums([1, 2, 3, 4, 5, 6], 0),
+    { number: "7", order: 6 },
+    ...makeNums([8, 9, 10, 11, 12, 13], 7),
+    ...makeNums([14, 15, 16, 17, 18, 19], 13),
+    ...makeNums([20, 21, 22, 23, 24, 25], 19),
+    ...makeNums([1, 10, 20, 30, 35, 40], 25),
+    ...makeNums([2, 11, 21, 31, 36, 41], 31),
+    ...makeNums([3, 12, 22, 32, 37, 39], 37),
+    ...makeNums([4, 13, 23, 33, 38, 40], 43),
+    ...makeNums([5, 14, 24, 34, 39, 41], 49),
+    ...zeros(55),
+    ...zeros(61),
+    ...makeNums([6, 15, 25, 35, 40, 41], 67),
+    ...zeros(73),
+    ...zeros(79),
+    { number: "3", order: 85 },
+  ];
+
+  const norm = LotoCore.normalizarSorteoPolla(
+    { drawNumber: 5458, drawDate: "30/07/2026", status: 6, results: results86 },
+    { jackpotScale: 100 }
+  );
+  assert.ok(norm);
+  assert.equal(norm.jubilazo.length, 5);
+  assert.equal(norm.jubilazo50.length, 1);
+  assert.equal(norm.multiplicador, 3);
+});
+
+test("validarSorteo: rechaza sorteos corruptos o fuera de rango", () => {
+  const base = {
+    sorteo: "5520",
+    loto: [1, 2, 3, 4, 5, 6],
+    comodin: 7,
+    multiplicador: 2,
+    recargado: [10, 11, 12, 13, 14, 15],
+  };
+  assert.equal(LotoCore.validarSorteo(base), true);
+  assert.equal(LotoCore.validarSorteo({ ...base, loto: [1, 1, 3, 4, 5, 6] }), false); // duplicado
+  assert.equal(LotoCore.validarSorteo({ ...base, loto: [0, 2, 3, 4, 5, 6] }), false); // < 1
+  assert.equal(LotoCore.validarSorteo({ ...base, loto: [1, 2, 3, 4, 5, 42] }), false); // > 41
+  assert.equal(LotoCore.validarSorteo({ ...base, comodin: 6 }), false); // comodín en loto
+  assert.equal(LotoCore.validarSorteo({ ...base, multiplicador: 1 }), false); // mult < 2
+  assert.equal(LotoCore.validarSorteo({ ...base, recargado: [1, 2, 3] }), false); // largo != 6
+});
+
+test("data/sorteos.json real: integridad completa y verificación cruzada con Polla Chilena", () => {
+  assert.ok(fs.existsSync(DATA_PATH), "Debe existir data/sorteos.json");
+  const raw = JSON.parse(fs.readFileSync(DATA_PATH, "utf8"));
+  const { sorteos, meta } = LotoCore.parseSorteosJson(raw);
+
+  assert.equal(meta.fuente?.nombre, "Polla Chilena de Beneficencia");
+  assert.equal(meta.fuente?.gameId, 5271);
+  assert.ok(sorteos.length >= 100, `Esperaba al menos 100 sorteos, hay ${sorteos.length}`);
+
+  // Verificar orden descendente estricto y ausencia de duplicados
+  for (let i = 0; i < sorteos.length; i++) {
+    const s = sorteos[i];
+    assert.ok(LotoCore.validarSorteo(s), `Sorteo inválido en índice ${i}: ${s.sorteo}`);
+    assert.ok(s.jubilazo.length >= 1 && s.jubilazo.length <= 7, `Sorteo ${s.sorteo} tiene ${s.jubilazo.length} series Jubilazo`);
+    assert.ok(s.jubilazo50.length >= 1 && s.jubilazo50.length <= 3, `Sorteo ${s.sorteo} tiene ${s.jubilazo50.length} series Jubilazo 50`);
+    if (s.jubilazoMontos) {
+      assert.equal(s.jubilazoMontos.length, s.jubilazo.length, `Sorteo ${s.sorteo}: jubilazoMontos debe coincidir con series`);
+    }
+    if (s.jubilazo50Montos) {
+      assert.equal(s.jubilazo50Montos.length, s.jubilazo50.length, `Sorteo ${s.sorteo}: jubilazo50Montos debe coincidir con series`);
+    }
+    if (i > 0) {
+      assert.ok(
+        Number(sorteos[i - 1].sorteo) > Number(s.sorteo),
+        `Orden no estrictamente descendente entre ${sorteos[i - 1].sorteo} y ${s.sorteo}`
+      );
+    }
+  }
+
+  // Verificar que el sorteo más reciente es al menos el 5520 (22-12-2026)
+  assert.ok(Number(sorteos[0].sorteo) >= 5520, `El último sorteo debe ser >= 5520, es ${sorteos[0].sorteo}`);
+
+  // Verificación cruzada del sorteo oficial 5469 (25-08-2026)
+  const s5469 = sorteos.find((x) => x.sorteo === "5469");
+  assert.ok(s5469, "Debe contener el sorteo oficial 5469");
+  assert.equal(s5469.fechaTxt, "25-08-2026");
+  assert.deepEqual(s5469.loto, [3, 4, 19, 29, 37, 39]);
+  assert.equal(s5469.comodin, 16);
+  assert.equal(s5469.multiplicador, 2);
+  assert.equal(s5469.pozo, 5050);
+
+  // Verificación del sorteo oficial 5520 (22-12-2026)
+  const s5520 = sorteos.find((x) => x.sorteo === "5520");
+  assert.ok(s5520, "Debe contener el sorteo oficial 5520");
+  assert.equal(s5520.fechaTxt, "22-12-2026");
+  assert.deepEqual(s5520.loto, [9, 18, 20, 32, 33, 39]);
+  assert.equal(s5520.comodin, 34);
+  assert.equal(s5520.multiplicador, 2);
+  assert.equal(s5520.premios?.quina?.monto, 158620);
+});
