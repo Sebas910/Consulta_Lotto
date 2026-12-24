@@ -1,0 +1,124 @@
+name: Actualizar sorteos y desplegar en GitHub Pages
+
+on:
+  push:
+    branches: ["main"]
+  schedule:
+    # Sorteos oficiales del Loto (Polla Chilena): martes, jueves y domingo a las 21:00 h de Chile.
+    # En UTC corresponde a miércoles (3), viernes (5) y lunes (1):
+    # - Horario de verano Chile (UTC-3): 21:00 CLT = 00:00 UTC -> 00:35, 01:05 y 01:35 UTC
+    # - Horario de invierno Chile (UTC-4): 21:00 CLT = 01:00 UTC -> 01:35 y 02:35 UTC
+    - cron: "35 0,1,2 * * 1,3,5"
+    - cron: "5 1 * * 1,3,5"
+    # Respaldo diario por sorteos extraordinarios o ajustes de dividendos
+    - cron: "0 12 * * *"
+  workflow_dispatch:
+    inputs:
+      actualizar_datos:
+        description: "Consultar resultados oficiales desde Polla Chilena antes de desplegar"
+        required: false
+        default: true
+        type: boolean
+      full:
+        description: "Reconstruir historial completo de sorteos recientes (120 sorteos)"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  actualizar-datos:
+    if: >-
+      github.event_name == 'schedule' ||
+      (github.event_name == 'workflow_dispatch' && inputs.actualizar_datos != false)
+    runs-on: ubuntu-latest
+    outputs:
+      cambio: ${{ steps.commit.outputs.cambio }}
+    steps:
+      - name: Clonar repositorio
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Configurar Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Descargar resultados oficiales desde Polla Chilena
+        run: |
+          if [ "${{ inputs.full }}" = "true" ]; then
+            node scripts/actualizar-sorteos.mjs --full
+          else
+            node scripts/actualizar-sorteos.mjs
+          fi
+
+      - name: Validar integridad de los datos
+        run: node tests/core.test.mjs
+
+      - name: Guardar cambios en main si hay nuevos sorteos
+        id: commit
+        run: |
+          if git diff --quiet data/sorteos.json; then
+            echo "Sin cambios en data/sorteos.json."
+            echo "cambio=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          ULTIMO=$(node -e 'const d=JSON.parse(require("fs").readFileSync("data/sorteos.json","utf8")); console.log(d.sorteos[0]?.sorteo + " (" + d.sorteos[0]?.fechaTxt + ")")')
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/sorteos.json
+          git commit -m "chore(datos): actualizar resultados oficiales Loto hasta sorteo ${ULTIMO}"
+          git push origin main
+          echo "cambio=true" >> "$GITHUB_OUTPUT"
+
+  desplegar-pages:
+    needs: [actualizar-datos]
+    if: >-
+      !cancelled() &&
+      (needs.actualizar-datos.result == 'success' || needs.actualizar-datos.result == 'skipped') &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || needs.actualizar-datos.outputs.cambio == 'true')
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Clonar última versión de main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Configurar Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Verificar integridad antes de publicar
+        run: node tests/core.test.mjs
+
+      - name: Empaquetar únicamente archivos públicos del sitio
+        run: |
+          mkdir -p _site/data
+          cp index.html styles.css loto-core.js app.js _site/
+          cp data/sorteos.json _site/data/
+          touch _site/.nojekyll
+
+      - name: Configurar GitHub Pages
+        uses: actions/configure-pages@v5
+
+      - name: Subir artefacto de GitHub Pages
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+      - name: Desplegar en GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

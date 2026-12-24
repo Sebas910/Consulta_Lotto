@@ -44,8 +44,8 @@ Los resultados se recolectan **directamente desde los servicios oficiales de Pol
 - **Verídica:** fuente primaria directa de Polla Chilena (sin hojas externas mantenidas manualmente ni intermediarios).
 - **Fiable y rápida:** el sitio web consulta `./data/sorteos.json` desde el mismo origen, sin problemas de CORS ni caídas de proxies de terceros.
 - **Mantenible en el tiempo:**
-  - El workflow de GitHub Actions [`.github/workflows/actualizar-sorteos.yml`](.github/workflows/actualizar-sorteos.yml) sincroniza automáticamente los resultados tras cada sorteo oficial (**martes, jueves y domingo, 21:00 h de Chile**) más un respaldo diario y ejecución manual (`workflow_dispatch`).
-  - Cada actualización valida integridad de números, comodín, modalidades, montos y orden cronológico mediante `node tests/core.test.mjs` antes de publicar.
+  - El workflow unificado de GitHub Actions [`.github/workflows/deploy-pages.yml`](.github/workflows/deploy-pages.yml) sincroniza automáticamente los resultados tras cada sorteo oficial (**martes, jueves y domingo, 21:00 h de Chile**), valida la integridad con `node tests/core.test.mjs` y despliega directo en **GitHub Pages** usando `actions/deploy-pages` (sin necesidad de tokens personales).
+  - En GitHub, solo configura **Settings → Pages → Build and deployment → Source: GitHub Actions**.
 
 ---
 
