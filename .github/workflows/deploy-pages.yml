@@ -4,14 +4,16 @@ on:
   push:
     branches: ["main"]
   schedule:
-    # Sorteos oficiales del Loto (Polla Chilena): martes, jueves y domingo a las 21:00 h de Chile.
-    # En UTC corresponde a miércoles (3), viernes (5) y lunes (1):
-    # - Horario de verano Chile (UTC-3): 21:00 CLT = 00:00 UTC -> 00:35, 01:05 y 01:35 UTC
-    # - Horario de invierno Chile (UTC-4): 21:00 CLT = 01:00 UTC -> 01:35 y 02:35 UTC
-    - cron: "35 0,1,2 * * 1,3,5"
+    # Sorteos oficiales del Loto (Polla Chilena): martes, jueves y domingo (normalmente 21:00 h de Chile;
+    # en vísperas de festivos como 24/12 o 31/12 pueden adelantarse a las 19:30 h).
+    # En UTC:
+    # - Sorteos adelantados (festivos): domingo/martes/jueves 23:35 UTC (20:35 verano / 19:35 invierno)
+    - cron: "35 23 * * 0,2,4"
+    # - Sorteos regulares + reintentos hasta publicación de dividendos: lunes/miércoles/viernes UTC
+    - cron: "35 0,1,2,3 * * 1,3,5"
     - cron: "5 1 * * 1,3,5"
-    # Respaldo diario por sorteos extraordinarios o ajustes de dividendos
-    - cron: "0 12 * * *"
+    # - Respaldo dos veces al día por sorteos extraordinarios o ajustes tardíos de premios
+    - cron: "0 12,18 * * *"
   workflow_dispatch:
     inputs:
       actualizar_datos:

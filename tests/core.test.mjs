@@ -228,8 +228,8 @@ test("data/sorteos.json real: integridad completa y verificación cruzada con Po
     }
   }
 
-  // Verificar que el sorteo más reciente es al menos el 5520 (22-12-2026)
-  assert.ok(Number(sorteos[0].sorteo) >= 5520, `El último sorteo debe ser >= 5520, es ${sorteos[0].sorteo}`);
+  // Verificar que el sorteo más reciente es al menos el 5521 (24-12-2026)
+  assert.ok(Number(sorteos[0].sorteo) >= 5521, `El último sorteo debe ser >= 5521, es ${sorteos[0].sorteo}`);
 
   // Verificación cruzada del sorteo oficial 5469 (25-08-2026)
   const s5469 = sorteos.find((x) => x.sorteo === "5469");
@@ -248,9 +248,142 @@ test("data/sorteos.json real: integridad completa y verificación cruzada con Po
   assert.equal(s5520.comodin, 34);
   assert.equal(s5520.multiplicador, 2);
   assert.equal(s5520.premios?.quina?.monto, 158620);
+
+  // Verificación del sorteo oficial 5521 (24-12-2026)
+  const s5521 = sorteos.find((x) => x.sorteo === "5521");
+  assert.ok(s5521, "Debe contener el sorteo oficial 5521");
+  assert.equal(s5521.fechaTxt, "24-12-2026");
+  assert.deepEqual(s5521.loto, [2, 10, 13, 16, 22, 30]);
+  assert.equal(s5521.comodin, 15);
+  assert.equal(s5521.multiplicador, 3);
+  assert.equal(s5521.premios?.quina?.monto, 93860);
+  assert.equal(s5521.premios?.quina?.ganadores, 24);
 });
 
-test("actualizarSorteos: conserva los datos válidos cuando Polla y su respaldo devuelven 403", async () => {
+test("parsers HTML (OpenLoto y RevisaLoto): parsean sorteos, premios, Jubilazo $500k y próximo sorteo", () => {
+  assert.deepEqual(LotoCore.parseFechaEspanol("Jueves, 24 de diciembre del 2026"), {
+    fechaTxt: "24-12-2026",
+    fechaISO: "2026-12-24",
+  });
+  assert.deepEqual(LotoCore.parseFechaEspanol("Domingo 27/12/2026"), {
+    fechaTxt: "27-12-2026",
+    fechaISO: "2026-12-27",
+  });
+
+  const openLotoHtml = `
+    <h1>Resultados Loto sorteo 5522 del Domingo, 27 de diciembre del 2026</h1>
+    <h2>Resultados del Sorteo 5522</h2>
+    <h3>Categoría Loto</h3><ul><li><strong>30</strong></li><li><strong>2</strong></li><li><strong>10</strong></li><li><strong>13</strong></li><li><strong>16</strong></li><li><strong>22</strong></li></ul>
+    <h3>Comodin</h3><ul><li><strong>15</strong></li></ul>
+    <h3>Categoría Recargado</h3><ul><li><strong>3</strong></li><li><strong>9</strong></li><li><strong>13</strong></li><li><strong>14</strong></li><li><strong>18</strong></li><li><strong>31</strong></li></ul>
+    <h3>Categoría Revancha</h3><ul><li><strong>12</strong></li><li><strong>13</strong></li><li><strong>14</strong></li><li><strong>20</strong></li><li><strong>31</strong></li><li><strong>33</strong></li></ul>
+    <h3>Categoría Desquite</h3><ul><li><strong>3</strong></li><li><strong>8</strong></li><li><strong>17</strong></li><li><strong>23</strong></li><li><strong>32</strong></li><li><strong>41</strong></li></ul>
+    <h3>Categoría Jubilazo</h3>
+      <ul><li><strong>1</strong></li><li><strong>2</strong></li><li><strong>3</strong></li><li><strong>4</strong></li><li><strong>5</strong></li><li><strong>6</strong></li></ul>
+      <ul><li><strong>7</strong></li><li><strong>8</strong></li><li><strong>9</strong></li><li><strong>10</strong></li><li><strong>11</strong></li><li><strong>12</strong></li></ul>
+    <h3>Categoría Jubilazo 50 aÑos</h3>
+      <ul><li><strong>20</strong></li><li><strong>21</strong></li><li><strong>22</strong></li><li><strong>23</strong></li><li><strong>24</strong></li><li><strong>25</strong></li></ul>
+    <h3>Categoría Multiplicar</h3><ul><li><strong>4</strong></li></ul>
+    <h2>Premios del loto</h2>
+    <table>
+      <tr><td>LOTO 6 aciertos</td><td>$0</td><td>0</td></tr>
+      <tr><td>Quina 5 aciertos</td><td>$120.500</td><td>15</td></tr>
+      <tr><td>JUBILAZO $1.000.000</td><td>$0</td><td>0</td></tr>
+      <tr><td>JUBILAZO $500.000</td><td>$0</td><td>0</td></tr>
+      <tr><td>JUBILAZO 50 AÑOS $500.000</td><td>$0</td><td>0</td></tr>
+    </table>`;
+
+  const ol = LotoCore.parseOpenLotoSorteo(openLotoHtml, 5522);
+  assert.ok(ol);
+  assert.equal(ol.sorteo, "5522");
+  assert.equal(ol.fechaTxt, "27-12-2026");
+  assert.deepEqual(ol.loto, [2, 10, 13, 16, 22, 30]);
+  assert.equal(ol.comodin, 15);
+  assert.equal(ol.multiplicador, 4);
+  assert.deepEqual(ol.jubilazoMontos, [1000000, 500000]);
+  assert.deepEqual(ol.jubilazo50Montos, [500000]);
+  assert.equal(ol.premios.quina.monto, 120500);
+  assert.equal(ol.premios.quina.ganadores, 15);
+  assert.equal(ol.estado, 6);
+
+  const pozo = LotoCore.parseOpenLotoPozo(
+    "Pozo del Loto para el próximo sorteo número 5523, será sorteado el Martes, 29 de diciembre del 2026. Total estimado $6.100 Millones"
+  );
+  assert.deepEqual(pozo, {
+    sorteo: "5523",
+    fechaTxt: "29-12-2026",
+    fechaISO: "2026-12-29",
+    pozo: 6100,
+  });
+
+  const revisaHtml = `
+    <h1>Resultados Loto Sorteo 5523</h1>
+    <span class="fecha-badge">Martes 29/12/2026</span>
+    <span class="bola b-loto">5</span><span class="bola b-loto">11</span><span class="bola b-loto">19</span><span class="bola b-loto">23</span><span class="bola b-loto">31</span><span class="bola b-loto">40</span><span class="bola b-comodin">&#9733;8</span>
+    <div class="add-juego"><div class="add-nombre">Recargado</div><div class="bolas-row"><span class="bola b-add">1</span><span class="bola b-add">2</span><span class="bola b-add">3</span><span class="bola b-add">4</span><span class="bola b-add">5</span><span class="bola b-add">6</span></div></div>
+    <div class="add-juego"><div class="add-nombre">Multiplicar</div><div class="bolas-row"><span class="bola b-mult">5</span></div></div>
+    <div class="jub-col"><div class="jub-title">Juego 1</div><div class="bolas-row"><span class="bola b-jub">10</span><span class="bola b-jub">11</span><span class="bola b-jub">12</span><span class="bola b-jub">13</span><span class="bola b-jub">14</span><span class="bola b-jub">15</span></div></div>`;
+
+  const rl = LotoCore.parseRevisaLotoSorteo(revisaHtml, 5523);
+  assert.ok(rl);
+  assert.equal(rl.sorteo, "5523");
+  assert.equal(rl.fechaTxt, "29-12-2026");
+  assert.deepEqual(rl.loto, [5, 11, 19, 23, 31, 40]);
+  assert.equal(rl.comodin, 8);
+  assert.equal(rl.multiplicador, 5);
+  assert.equal(rl.jubilazo.length, 1);
+  assert.equal(rl.estado, 4);
+});
+
+test("actualizarSorteos: usa OpenLoto automáticamente cuando Polla devuelve 403 (escenario GitHub Actions)", async () => {
+  const tempDir = await fsPromises.mkdtemp(path.join(os.tmpdir(), "loto-fallback-"));
+  const outputPath = path.join(tempDir, "sorteos.json");
+  await fsPromises.copyFile(DATA_PATH, outputPath);
+  const fetchOriginal = globalThis.fetch;
+
+  const htmlListaOL = `<a href="/resultados-del-loto/sorteo-loto-5522.html">5522</a>`;
+  const htmlDraw5522 = `
+    <h1>Resultados Loto sorteo 5522 del Domingo, 27 de diciembre del 2026</h1>
+    <h2>Resultados del Sorteo 5522</h2>
+    <h3>Categoría Loto</h3><ul><li><strong>4</strong></li><li><strong>11</strong></li><li><strong>19</strong></li><li><strong>24</strong></li><li><strong>35</strong></li><li><strong>41</strong></li></ul>
+    <h3>Comodin</h3><ul><li><strong>7</strong></li></ul>
+    <h3>Categoría Recargado</h3><ul><li><strong>1</strong></li><li><strong>2</strong></li><li><strong>3</strong></li><li><strong>4</strong></li><li><strong>5</strong></li><li><strong>6</strong></li></ul>
+    <h3>Categoría Revancha</h3><ul><li><strong>7</strong></li><li><strong>8</strong></li><li><strong>9</strong></li><li><strong>10</strong></li><li><strong>11</strong></li><li><strong>12</strong></li></ul>
+    <h3>Categoría Desquite</h3><ul><li><strong>13</strong></li><li><strong>14</strong></li><li><strong>15</strong></li><li><strong>16</strong></li><li><strong>17</strong></li><li><strong>18</strong></li></ul>
+    <h3>Categoría Jubilazo</h3><ul><li><strong>1</strong></li><li><strong>10</strong></li><li><strong>20</strong></li><li><strong>30</strong></li><li><strong>35</strong></li><li><strong>40</strong></li></ul>
+    <h3>Categoría Jubilazo 50 aÑos</h3><ul><li><strong>2</strong></li><li><strong>12</strong></li><li><strong>22</strong></li><li><strong>32</strong></li><li><strong>36</strong></li><li><strong>41</strong></li></ul>
+    <h3>Categoría Multiplicar</h3><ul><li><strong>3</strong></li></ul>
+    <h2>Premios del loto</h2>
+    <table><tr><td>Quina 5 aciertos</td><td>$140.000</td><td>10</td></tr><tr><td>JUBILAZO $1.000.000</td><td>$0</td><td>0</td></tr><tr><td>JUBILAZO 50 AÑOS $1.000.000</td><td>$0</td><td>0</td></tr></table>`;
+  const htmlPozoOL = `Pozo del Loto para el próximo sorteo número 5523, será sorteado el Martes, 29 de diciembre del 2026. $6.000 Millones`;
+
+  globalThis.fetch = async (url) => {
+    const u = String(url);
+    if (u.includes("polla.cl")) return { ok: false, status: 403, text: async () => "Forbidden" };
+    if (u.endsWith("/resultados-del-loto/")) return { ok: true, status: 200, text: async () => htmlListaOL };
+    if (u.includes("sorteo-loto-5522.html")) return { ok: true, status: 200, text: async () => htmlDraw5522 };
+    if (u.includes("pozo-del-loto.html")) return { ok: true, status: 200, text: async () => htmlPozoOL };
+    if (u.includes("revisaloto.cl")) return { ok: true, status: 200, text: async () => `<a href="/sorteos/sorteo-5522.html">5522</a>` };
+    return { ok: false, status: 404, text: async () => "Not Found" };
+  };
+
+  try {
+    const { payload, cambio, metodo } = await actualizarSorteos({ outputPath, silent: true });
+    assert.equal(cambio, true);
+    assert.match(metodo, /openloto/);
+    assert.equal(payload.sorteos[0].sorteo, "5522");
+    assert.equal(payload.sorteos[0].fechaTxt, "27-12-2026");
+    assert.equal(payload.sorteos[0].pozo, 5750); // heredado del proximoSorteo previo
+    assert.equal(payload.sorteos[0].premios.quina.monto, 140000);
+    assert.equal(payload.proximoSorteo.sorteo, "5523");
+    assert.equal(payload.proximoSorteo.pozo, 6000);
+  } finally {
+    globalThis.fetch = fetchOriginal;
+    await fsPromises.rm(tempDir, { recursive: true, force: true });
+  }
+});
+
+test("actualizarSorteos: conserva los datos válidos cuando todas las fuentes devuelven 403", async () => {
   const tempDir = await fsPromises.mkdtemp(path.join(os.tmpdir(), "loto-update-"));
   const outputPath = path.join(tempDir, "sorteos.json");
   await fsPromises.copyFile(DATA_PATH, outputPath);
@@ -260,15 +393,16 @@ test("actualizarSorteos: conserva los datos válidos cuando Polla y su respaldo 
 
   globalThis.fetch = async () => {
     solicitudes++;
-    return { ok: false, status: 403 };
+    return { ok: false, status: 403, text: async () => "Forbidden" };
   };
 
   try {
-    const { payload, cambio } = await actualizarSorteos({ outputPath, silent: true });
+    const { payload, cambio, metodo } = await actualizarSorteos({ outputPath, silent: true });
 
     assert.equal(cambio, false);
+    assert.equal(metodo, "cache-local");
     assert.equal(payload.sorteos.length, JSON.parse(contenidoOriginal).sorteos.length);
-    assert.equal(solicitudes, 6);
+    assert.equal(solicitudes, 4); // Polla API + Polla HTML + OpenLoto + RevisaLoto (sin reintentar 403)
     assert.equal(await fsPromises.readFile(outputPath, "utf8"), contenidoOriginal);
   } finally {
     globalThis.fetch = fetchOriginal;

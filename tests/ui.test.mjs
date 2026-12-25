@@ -58,7 +58,12 @@ test("UI: carga 41 balotas, selecciona automáticamente el sorteo más reciente 
 
     const sel = doc.querySelector("#sorteo");
     assert.equal(sel.value, REAL_DATA.sorteos[0].sorteo);
-    assert.match(doc.querySelector("#sorteoHint").textContent, /Polla Chilena/);
+    assert.ok(Number(sel.value) >= 5521, `Debe preseleccionar el sorteo más reciente (>= 5521), es ${sel.value}`);
+    const hint = doc.querySelector("#sorteoHint").textContent;
+    assert.match(hint, /Polla Chilena/);
+    if (REAL_DATA.proximoSorteo) {
+      assert.match(hint, new RegExp(`próximo: ${REAL_DATA.proximoSorteo.sorteo}`));
+    }
 
     const btn = doc.querySelector("#revisar");
     assert.equal(btn.disabled, true);

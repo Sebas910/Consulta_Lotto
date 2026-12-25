@@ -41,7 +41,7 @@ No necesitas registrarte ni instalar nada. Todo funciona directamente en el nave
 
 Los resultados se recolectan **directamente desde los servicios oficiales de Polla Chilena de Beneficencia (`polla.cl`, juego ID `5271`)** y se almacenan validados en [`data/sorteos.json`](data/sorteos.json):
 
-- **Verídica:** fuente primaria directa de Polla Chilena (sin hojas externas mantenidas manualmente ni intermediarios).
+- **Verídica y resiliente en 3 niveles:** consulta primero los endpoints oficiales de Polla Chilena (`polla.cl`, juego ID `5271`). Si el WAF de `polla.cl` restringe la IP de un servidor en la nube (como GitHub Actions), el recolector cambia automáticamente a espejos públicos verificados (`openloto.cl` con tabla completa de premios y `revisaloto.cl/sorteos/` como segundo respaldo), validando cada sorteo con `LotoCore.validarSorteo` antes de guardar.
 - **Fiable y rápida:** el sitio web consulta `./data/sorteos.json` desde el mismo origen, sin problemas de CORS ni caídas de proxies de terceros.
 - **Mantenible en el tiempo:**
   - El workflow unificado de GitHub Actions [`.github/workflows/deploy-pages.yml`](.github/workflows/deploy-pages.yml) sincroniza automáticamente los resultados tras cada sorteo oficial (**martes, jueves y domingo, 21:00 h de Chile**), valida la integridad con `node tests/core.test.mjs` y despliega directo en **GitHub Pages** usando `actions/deploy-pages` (sin necesidad de tokens personales).

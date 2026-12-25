@@ -342,9 +342,10 @@ function poblarSorteos() {
 
   const ultimo = DATA[0];
   const prox = META?.proximoSorteo;
+  const proxPozo = prox?.pozo ? `, pozo est. $${prox.pozo.toLocaleString("es-CL")}M` : "";
   const proxTxt =
     prox && prox.sorteo && Number(prox.sorteo) > Number(ultimo.sorteo)
-      ? ` · próximo: ${prox.sorteo}${prox.fechaTxt ? ` (${prox.fechaTxt})` : ""}`
+      ? ` · próximo: ${prox.sorteo}${prox.fechaTxt ? ` (${prox.fechaTxt}${proxPozo})` : ""}`
       : "";
 
   sorteoHint.textContent =
