@@ -1,9 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import fsPromises from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
+import { actualizarSorteos } from "../scripts/actualizar-sorteos.mjs";
 
 const require = createRequire(import.meta.url);
 const LotoCore = require("../loto-core.js");
@@ -245,4 +248,30 @@ test("data/sorteos.json real: integridad completa y verificación cruzada con Po
   assert.equal(s5520.comodin, 34);
   assert.equal(s5520.multiplicador, 2);
   assert.equal(s5520.premios?.quina?.monto, 158620);
+});
+
+test("actualizarSorteos: conserva los datos válidos cuando Polla y su respaldo devuelven 403", async () => {
+  const tempDir = await fsPromises.mkdtemp(path.join(os.tmpdir(), "loto-update-"));
+  const outputPath = path.join(tempDir, "sorteos.json");
+  await fsPromises.copyFile(DATA_PATH, outputPath);
+  const contenidoOriginal = await fsPromises.readFile(outputPath, "utf8");
+  const fetchOriginal = globalThis.fetch;
+  let solicitudes = 0;
+
+  globalThis.fetch = async () => {
+    solicitudes++;
+    return { ok: false, status: 403 };
+  };
+
+  try {
+    const { payload, cambio } = await actualizarSorteos({ outputPath, silent: true });
+
+    assert.equal(cambio, false);
+    assert.equal(payload.sorteos.length, JSON.parse(contenidoOriginal).sorteos.length);
+    assert.equal(solicitudes, 6);
+    assert.equal(await fsPromises.readFile(outputPath, "utf8"), contenidoOriginal);
+  } finally {
+    globalThis.fetch = fetchOriginal;
+    await fsPromises.rm(tempDir, { recursive: true, force: true });
+  }
 });

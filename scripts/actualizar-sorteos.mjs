@@ -200,8 +200,13 @@ export async function actualizarSorteos(options = {}) {
   } catch (err) {
     log(`Aviso: falló el endpoint JSON principal (${err.message}). Intentando respaldo oficial en polla.cl/es/view/resultados...`);
     metodo = "polla-html-fallback";
-    const respaldo = await fallbackDesdePaginaResultados();
-    for (const s of respaldo) mapaNuevo.set(s.sorteo, s);
+    try {
+      const respaldo = await fallbackDesdePaginaResultados();
+      for (const s of respaldo) mapaNuevo.set(s.sorteo, s);
+    } catch (fallbackError) {
+      if (!mapaNuevo.size) throw fallbackError;
+      log(`Aviso: tampoco está disponible el respaldo (${fallbackError.message}). Se conservarán los sorteos válidos existentes.`);
+    }
   }
 
   const sorteosOrdenados = [...mapaNuevo.values()]
