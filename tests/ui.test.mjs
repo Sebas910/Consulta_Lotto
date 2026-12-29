@@ -13,8 +13,11 @@ const HTML = fs.readFileSync(path.join(ROOT, "index.html"), "utf8");
 const CORE_JS = fs.readFileSync(path.join(ROOT, "loto-core.js"), "utf8");
 const APP_JS = fs.readFileSync(path.join(ROOT, "app.js"), "utf8");
 const REAL_DATA = JSON.parse(fs.readFileSync(path.join(ROOT, "data", "sorteos.json"), "utf8"));
+const FIXTURE_DATA = JSON.parse(
+  fs.readFileSync(path.join(__dirname, "fixtures", "sorteos-verificados.json"), "utf8")
+);
 
-async function montarApp({ fetchImpl, silenciarErrores = false } = {}) {
+async function montarApp({ fetchImpl, data = REAL_DATA, silenciarErrores = false } = {}) {
   const dom = new JSDOM(HTML, {
     url: "http://localhost:5500/",
     runScripts: "outside-only",
@@ -30,7 +33,7 @@ async function montarApp({ fetchImpl, silenciarErrores = false } = {}) {
     (async () => ({
       ok: true,
       status: 200,
-      json: async () => structuredClone(REAL_DATA),
+      json: async () => structuredClone(data),
     }));
 
   // Evaluar loto-core.js y app.js dentro de la ventana jsdom
@@ -94,7 +97,8 @@ test("UI: carga 41 balotas, selecciona automáticamente el sorteo más reciente 
 });
 
 test("UI: revisa Quina con Multiplicar, Súper Quina sin Multiplicar, Recargado, Jubilazo y singular/plural", async () => {
-  const { dom, doc } = await montarApp();
+  // Usa el fixture congelado para que esta prueba no dependa de la ventana móvil de 120 sorteos
+  const { dom, doc } = await montarApp({ data: FIXTURE_DATA });
   try {
     const sel = doc.querySelector("#sorteo");
     sel.value = "5520";

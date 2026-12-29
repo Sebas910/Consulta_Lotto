@@ -7,6 +7,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
 import { actualizarSorteos } from "../scripts/actualizar-sorteos.mjs";
+import { validarDatos } from "../scripts/validar-datos.mjs";
 
 const require = createRequire(import.meta.url);
 const LotoCore = require("../loto-core.js");
@@ -14,6 +15,10 @@ const LotoCore = require("../loto-core.js");
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const DATA_PATH = path.resolve(__dirname, "..", "data", "sorteos.json");
+// Fixture congelado con sorteos oficiales verificados (5458, 5469, 5520, 5521, 5522).
+// Las pruebas NO deben depender de qué sorteos existan hoy en data/sorteos.json,
+// porque ese archivo cambia con cada sorteo nuevo.
+const FIXTURE_PATH = path.resolve(__dirname, "fixtures", "sorteos-verificados.json");
 
 test("evaluarPrincipal: cubre todas las 8 categorías y reglas de Multiplicar", () => {
   const gan = [3, 10, 18, 25, 33, 40];
@@ -199,37 +204,56 @@ test("validarSorteo: rechaza sorteos corruptos o fuera de rango", () => {
   assert.equal(LotoCore.validarSorteo({ ...base, recargado: [1, 2, 3] }), false); // largo != 6
 });
 
-test("data/sorteos.json real: integridad completa y verificación cruzada con Polla Chilena", () => {
+test("data/sorteos.json real: pasa la compuerta de integridad (sin depender de fechas)", () => {
   assert.ok(fs.existsSync(DATA_PATH), "Debe existir data/sorteos.json");
   const raw = JSON.parse(fs.readFileSync(DATA_PATH, "utf8"));
-  const { sorteos, meta } = LotoCore.parseSorteosJson(raw);
+  const { errores } = validarDatos(raw);
+  assert.deepEqual(errores, []);
 
-  assert.equal(meta.fuente?.nombre, "Polla Chilena de Beneficencia");
-  assert.equal(meta.fuente?.gameId, 5271);
-  assert.ok(sorteos.length >= 100, `Esperaba al menos 100 sorteos, hay ${sorteos.length}`);
-
-  // Verificar orden descendente estricto y ausencia de duplicados
-  for (let i = 0; i < sorteos.length; i++) {
-    const s = sorteos[i];
-    assert.ok(LotoCore.validarSorteo(s), `Sorteo inválido en índice ${i}: ${s.sorteo}`);
-    assert.ok(s.jubilazo.length >= 1 && s.jubilazo.length <= 7, `Sorteo ${s.sorteo} tiene ${s.jubilazo.length} series Jubilazo`);
-    assert.ok(s.jubilazo50.length >= 1 && s.jubilazo50.length <= 3, `Sorteo ${s.sorteo} tiene ${s.jubilazo50.length} series Jubilazo 50`);
-    if (s.jubilazoMontos) {
-      assert.equal(s.jubilazoMontos.length, s.jubilazo.length, `Sorteo ${s.sorteo}: jubilazoMontos debe coincidir con series`);
-    }
-    if (s.jubilazo50Montos) {
-      assert.equal(s.jubilazo50Montos.length, s.jubilazo50.length, `Sorteo ${s.sorteo}: jubilazo50Montos debe coincidir con series`);
-    }
-    if (i > 0) {
-      assert.ok(
-        Number(sorteos[i - 1].sorteo) > Number(s.sorteo),
-        `Orden no estrictamente descendente entre ${sorteos[i - 1].sorteo} y ${s.sorteo}`
-      );
-    }
+  // Los sorteos verificados que aún estén dentro de la ventana deben coincidir exactamente
+  const { sorteos } = LotoCore.parseSorteosJson(raw);
+  const verificados = JSON.parse(fs.readFileSync(FIXTURE_PATH, "utf8")).sorteos;
+  for (const v of verificados) {
+    const s = sorteos.find((x) => x.sorteo === v.sorteo);
+    if (!s) continue; // salió de la ventana de 120 sorteos: es normal con el paso del tiempo
+    assert.equal(s.fechaTxt, v.fechaTxt, `Fecha del sorteo ${v.sorteo}`);
+    assert.deepEqual(s.loto, v.loto, `Loto del sorteo ${v.sorteo}`);
+    assert.equal(s.comodin, v.comodin, `Comodín del sorteo ${v.sorteo}`);
   }
+});
 
-  // Verificar que el sorteo más reciente es al menos el 5521 (24-12-2026)
-  assert.ok(Number(sorteos[0].sorteo) >= 5521, `El último sorteo debe ser >= 5521, es ${sorteos[0].sorteo}`);
+test("validarDatos: detecta corrupción y regresiones, y no se vence con sorteos nuevos", () => {
+  const base = JSON.parse(fs.readFileSync(DATA_PATH, "utf8"));
+
+  // Simular la llegada de un sorteo futuro cualquiera (N+1): debe seguir siendo válido
+  const ultimo = base.sorteos[0];
+  const siguiente = { ...ultimo, sorteo: String(Number(ultimo.sorteo) + 1), estado: 4 };
+  delete siguiente.premios;
+  const conNuevo = {
+    ...base,
+    proximoSorteo: { sorteo: String(Number(ultimo.sorteo) + 2), fechaTxt: "01-01-2099", fechaISO: "2099-01-01", pozo: 1 },
+    sorteos: [siguiente, ...base.sorteos],
+  };
+  assert.deepEqual(validarDatos(conNuevo, base).errores, []);
+
+  // Regresión: perder el último sorteo publicado
+  const regresion = { ...base, proximoSorteo: null, sorteos: base.sorteos.slice(1) };
+  assert.ok(validarDatos(regresion, base).errores.some((e) => /Regresión/.test(e)));
+
+  // Números de un sorteo publicado alterados
+  const alterado = structuredClone(base);
+  alterado.sorteos[1].comodin = alterado.sorteos[1].comodin === 41 ? 40 : 41;
+  if (alterado.sorteos[1].loto.includes(alterado.sorteos[1].comodin)) alterado.sorteos[1].comodin = 1;
+  assert.ok(validarDatos(alterado, base).errores.length > 0);
+
+  // Duplicados / orden incorrecto
+  const duplicado = { ...base, sorteos: [base.sorteos[0], ...base.sorteos] };
+  assert.ok(validarDatos(duplicado).errores.length > 0);
+});
+
+test("sorteos oficiales verificados (fixture congelado): coinciden con Polla Chilena", () => {
+  const raw = JSON.parse(fs.readFileSync(FIXTURE_PATH, "utf8"));
+  const { sorteos } = LotoCore.parseSorteosJson(raw);
 
   // Verificación cruzada del sorteo oficial 5469 (25-08-2026)
   const s5469 = sorteos.find((x) => x.sorteo === "5469");
@@ -258,6 +282,19 @@ test("data/sorteos.json real: integridad completa y verificación cruzada con Po
   assert.equal(s5521.multiplicador, 3);
   assert.equal(s5521.premios?.quina?.monto, 93860);
   assert.equal(s5521.premios?.quina?.ganadores, 24);
+
+  // Verificación del sorteo oficial 5522 (27-12-2026)
+  const s5522 = sorteos.find((x) => x.sorteo === "5522");
+  assert.ok(s5522, "Debe contener el sorteo oficial 5522");
+  assert.equal(s5522.fechaTxt, "27-12-2026");
+  assert.deepEqual(s5522.loto, [1, 14, 18, 22, 24, 29]);
+  assert.equal(s5522.comodin, 13);
+  assert.equal(s5522.multiplicador, 2);
+
+  // Sorteo con series Jubilazo inactivas
+  const s5458 = sorteos.find((x) => x.sorteo === "5458");
+  assert.equal(s5458.jubilazo.length, 5);
+  assert.equal(s5458.jubilazo50.length, 1);
 });
 
 test("parsers HTML (OpenLoto y RevisaLoto): parsean sorteos, premios, Jubilazo $500k y próximo sorteo", () => {
@@ -336,15 +373,17 @@ test("parsers HTML (OpenLoto y RevisaLoto): parsean sorteos, premios, Jubilazo $
 });
 
 test("actualizarSorteos: usa OpenLoto automáticamente cuando Polla devuelve 403 (escenario GitHub Actions)", async () => {
+  // Se usa el fixture congelado (último: 5522, próximo: 5523) para que la prueba
+  // sea reproducible para siempre, sin importar cuántos sorteos existan hoy.
   const tempDir = await fsPromises.mkdtemp(path.join(os.tmpdir(), "loto-fallback-"));
   const outputPath = path.join(tempDir, "sorteos.json");
-  await fsPromises.copyFile(DATA_PATH, outputPath);
+  await fsPromises.copyFile(FIXTURE_PATH, outputPath);
   const fetchOriginal = globalThis.fetch;
 
-  const htmlListaOL = `<a href="/resultados-del-loto/sorteo-loto-5522.html">5522</a>`;
-  const htmlDraw5522 = `
-    <h1>Resultados Loto sorteo 5522 del Domingo, 27 de diciembre del 2026</h1>
-    <h2>Resultados del Sorteo 5522</h2>
+  const htmlListaOL = `<a href="/resultados-del-loto/sorteo-loto-5523.html">5523</a><a href="/resultados-del-loto/sorteo-loto-5522.html">5522</a>`;
+  const htmlDraw5523 = `
+    <h1>Resultados Loto sorteo 5523 del Martes, 29 de diciembre del 2026</h1>
+    <h2>Resultados del Sorteo 5523</h2>
     <h3>Categoría Loto</h3><ul><li><strong>4</strong></li><li><strong>11</strong></li><li><strong>19</strong></li><li><strong>24</strong></li><li><strong>35</strong></li><li><strong>41</strong></li></ul>
     <h3>Comodin</h3><ul><li><strong>7</strong></li></ul>
     <h3>Categoría Recargado</h3><ul><li><strong>1</strong></li><li><strong>2</strong></li><li><strong>3</strong></li><li><strong>4</strong></li><li><strong>5</strong></li><li><strong>6</strong></li></ul>
@@ -355,28 +394,35 @@ test("actualizarSorteos: usa OpenLoto automáticamente cuando Polla devuelve 403
     <h3>Categoría Multiplicar</h3><ul><li><strong>3</strong></li></ul>
     <h2>Premios del loto</h2>
     <table><tr><td>Quina 5 aciertos</td><td>$140.000</td><td>10</td></tr><tr><td>JUBILAZO $1.000.000</td><td>$0</td><td>0</td></tr><tr><td>JUBILAZO 50 AÑOS $1.000.000</td><td>$0</td><td>0</td></tr></table>`;
-  const htmlPozoOL = `Pozo del Loto para el próximo sorteo número 5523, será sorteado el Martes, 29 de diciembre del 2026. $6.000 Millones`;
+  const htmlPozoOL = `Pozo del Loto para el próximo sorteo número 5524, será sorteado el Jueves, 31 de diciembre del 2026. $6.000 Millones`;
 
   globalThis.fetch = async (url) => {
     const u = String(url);
     if (u.includes("polla.cl")) return { ok: false, status: 403, text: async () => "Forbidden" };
     if (u.endsWith("/resultados-del-loto/")) return { ok: true, status: 200, text: async () => htmlListaOL };
-    if (u.includes("sorteo-loto-5522.html")) return { ok: true, status: 200, text: async () => htmlDraw5522 };
+    if (u.includes("sorteo-loto-5523.html")) return { ok: true, status: 200, text: async () => htmlDraw5523 };
     if (u.includes("pozo-del-loto.html")) return { ok: true, status: 200, text: async () => htmlPozoOL };
-    if (u.includes("revisaloto.cl")) return { ok: true, status: 200, text: async () => `<a href="/sorteos/sorteo-5522.html">5522</a>` };
+    if (u.includes("revisaloto.cl")) return { ok: true, status: 200, text: async () => `<a href="/sorteos/sorteo-5523.html">5523</a>` };
     return { ok: false, status: 404, text: async () => "Not Found" };
   };
 
   try {
+    const previo = JSON.parse(await fsPromises.readFile(FIXTURE_PATH, "utf8"));
     const { payload, cambio, metodo } = await actualizarSorteos({ outputPath, silent: true });
     assert.equal(cambio, true);
     assert.match(metodo, /openloto/);
-    assert.equal(payload.sorteos[0].sorteo, "5522");
-    assert.equal(payload.sorteos[0].fechaTxt, "27-12-2026");
-    assert.equal(payload.sorteos[0].pozo, 5750); // heredado del proximoSorteo previo
+    assert.equal(payload.sorteos[0].sorteo, "5523");
+    assert.equal(payload.sorteos[0].fechaTxt, "29-12-2026");
+    assert.equal(payload.sorteos[0].pozo, 5300); // heredado del proximoSorteo previo
     assert.equal(payload.sorteos[0].premios.quina.monto, 140000);
-    assert.equal(payload.proximoSorteo.sorteo, "5523");
+    assert.equal(payload.sorteos[1].sorteo, "5522"); // el sorteo oficial existente se conserva intacto
+    assert.deepEqual(payload.sorteos[1].loto, [1, 14, 18, 22, 24, 29]);
+    assert.equal(payload.proximoSorteo.sorteo, "5524");
     assert.equal(payload.proximoSorteo.pozo, 6000);
+
+    // El resultado debe pasar la misma compuerta que usa GitHub Actions (sin mínimo de cantidad)
+    const { errores } = validarDatos(payload, previo);
+    assert.deepEqual(errores.filter((e) => !/al menos/.test(e)), []);
   } finally {
     globalThis.fetch = fetchOriginal;
     await fsPromises.rm(tempDir, { recursive: true, force: true });
@@ -386,7 +432,7 @@ test("actualizarSorteos: usa OpenLoto automáticamente cuando Polla devuelve 403
 test("actualizarSorteos: conserva los datos válidos cuando todas las fuentes devuelven 403", async () => {
   const tempDir = await fsPromises.mkdtemp(path.join(os.tmpdir(), "loto-update-"));
   const outputPath = path.join(tempDir, "sorteos.json");
-  await fsPromises.copyFile(DATA_PATH, outputPath);
+  await fsPromises.copyFile(FIXTURE_PATH, outputPath);
   const contenidoOriginal = await fsPromises.readFile(outputPath, "utf8");
   const fetchOriginal = globalThis.fetch;
   let solicitudes = 0;

@@ -6,7 +6,8 @@
     "start": "node server.mjs",
     "update-data": "node scripts/actualizar-sorteos.mjs",
     "update-data:full": "node scripts/actualizar-sorteos.mjs --full",
-    "test": "node tests/core.test.mjs && node tests/ui.test.mjs"
+    "validate-data": "node scripts/validar-datos.mjs",
+    "test": "node scripts/validar-datos.mjs && node tests/core.test.mjs && node tests/ui.test.mjs"
   },
   "devDependencies": {
     "jsdom": "^24.0.0"
